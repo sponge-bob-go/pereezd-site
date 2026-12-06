@@ -1,6 +1,4 @@
-import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+let THREE, RoundedBoxGeometry, RoomEnvironment;
 
 const { gsap, ScrollTrigger, Lenis } = window;
 gsap.registerPlugin(ScrollTrigger);
@@ -17,7 +15,6 @@ const R = (a, b) => a + rnd() * (b - a);
 
 /* ---------------- smooth scroll ---------------- */
 const lenis = new Lenis({ lerp: 0.085, smoothWheel: true });
-lenis.stop();
 lenis.on('scroll', ScrollTrigger.update);
 gsap.ticker.add(t => lenis.raf(t * 1000));
 gsap.ticker.lagSmoothing(0);
@@ -143,18 +140,43 @@ function loop(now) {
 }
 
 /* ---------------- boot / intro ---------------- */
-async function boot() {
-  try { await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]); await document.fonts.load('400 100px Unbounded'); } catch (e) { /* ignore */ }
+function boot() {
   fitMarks();
-  try { setupReel(); setupBoxes(); } catch (e) { console.warn('WebGL off', e); }
-  requestAnimationFrame(loop);
-
-  const tl = gsap.timeline({ delay: .15 });
-  tl.from('.wordmark--hero .l', { yPercent: 105, duration: 1.5, ease: 'expo.out', stagger: .06 })
-    .from('.header > *', { opacity: 0, y: -10, duration: 1, ease: 'expo.out', stagger: .08 }, .5)
-    .to('.hero .fade', { opacity: 1, duration: 1.2, ease: 'power2.out', stagger: .1 }, .8)
-    .add(() => { document.body.classList.remove('is-loading'); lenis.start(); }, .9);
   setupScroll();
+  document.fonts?.ready.then(() => {
+    fitMarks();
+    ScrollTrigger.refresh();
+  });
+
+  let modules;
+  const scenes = { reelCanvas: setupReel, boxCanvas: setupBoxes };
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      modules ??= Promise.all([
+        import('three'),
+        import('three/addons/geometries/RoundedBoxGeometry.js'),
+        import('three/addons/environments/RoomEnvironment.js'),
+      ]).then(([three, boxes, room]) => {
+        THREE = three;
+        RoundedBoxGeometry = boxes.RoundedBoxGeometry;
+        RoomEnvironment = room.RoomEnvironment;
+      });
+      modules.then(() => {
+        requestAnimationFrame(() => {
+          const firstStage = stages.length === 0;
+          try {
+            scenes[entry.target.id]();
+          } catch (error) {
+            console.warn('WebGL scene unavailable', error);
+          }
+          if (firstStage && stages.length) requestAnimationFrame(loop);
+        });
+      }).catch(error => console.warn('WebGL modules unavailable', error));
+    }
+  }, { rootMargin: '220px 0px' });
+  for (const id of Object.keys(scenes)) observer.observe(document.getElementById(id));
 }
 
 /* ---------------- scroll choreography ---------------- */
@@ -181,9 +203,6 @@ function setupScroll() {
     gsap.fromTo(el, from, { ...to, ease: 'none', scrollTrigger: { trigger: el.closest('.case'), start: 'top bottom', end: 'bottom top', scrub: true } });
   });
   gsap.utils.toArray('.case').forEach(el => gsap.from(el, { clipPath: 'inset(12% 0 0 0)', duration: 1.5, ease: 'expo.out', scrollTrigger: { trigger: el, start: 'top 90%' } }));
-
-  // services list
-  gsap.utils.toArray('.slist li').forEach(li => gsap.from(li.children, { y: 40, opacity: 0, duration: 1.1, ease: 'expo.out', stagger: .05, scrollTrigger: { trigger: li, start: 'top 92%' } }));
 
   // glance carousel: scroll drives it, drag nudges it
   const track = document.getElementById('track'), car = document.getElementById('carousel');
@@ -297,7 +316,7 @@ const blobTex = () => canvasTex(256, 256, (g, w, h) => {
 const stages = [];
 function makeStage(canvas, { fov = 24, env = .6 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, isMobile ? 1 : 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
